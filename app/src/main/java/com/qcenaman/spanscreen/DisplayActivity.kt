@@ -81,6 +81,11 @@ class DisplayActivity : Activity() {
         if (hasFocus) hideBars()
     }
 
+    override fun onPause() {
+        super.onPause()
+        if (Show.isHost && !isFinishing && current is Show.Content.Game) GameController.keepInFront(taskId)
+    }
+
     override fun onDestroy() {
         Show.listeners.remove(onChange)
         teardown()

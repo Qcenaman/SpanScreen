@@ -1,7 +1,7 @@
-## SpanScreen 0.2.0
+## SpanScreen 0.2.1
 
-**New: Match screens.** Makes the devices look alike, so one isn't brighter or more colourful than the next. On the host, tap Match screens: every device shows the same test colours, and you adjust brightness, colour strength and warmth for each one. Your settings are remembered per device and apply to pictures, videos and games.
+**Fixed:** Streaming with Artemis no longer covers the host's half of the picture. Artemis sees SpanScreen as an external monitor and opens its own touchpad panel on the phone; SpanScreen now puts itself back in front.
 
-While matching is on, SpanScreen sets a fixed brightness and ignores auto-brightness, only while it's showing something. The test colours close by themselves after 3 minutes without a touch.
+**Fixed:** If SpanScreen is covered or you leave it during a game, coming back no longer restarts the game or stream. The picture just continues.
 
-Every device needs 0.2.0 to be matched. Installs over 0.1.1 and 0.1.2.
+Installs over 0.1.1 and newer.

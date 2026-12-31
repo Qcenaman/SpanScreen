@@ -63,6 +63,7 @@ class GameService() : IGameService.Stub() {
     private var pipeline: TilePipeline? = null
     private var display: VirtualDisplay? = null
     private var injector: TouchInjector? = null
+    @Volatile private var guard: TaskGuard? = null
 
     override fun destroy() {
         stop()
@@ -90,7 +91,10 @@ class GameService() : IGameService.Stub() {
         display = vd
         val id = vd.display.displayId
         injector = TouchInjector(id, vdWidth, vdHeight)
-        if (!component.isNullOrEmpty()) launch(component, id)
+        if (!component.isNullOrEmpty()) {
+            context?.let { guard = TaskGuard(it, component.substringBefore('/')) }
+            launch(component, id)
+        }
         ""
     } catch (t: Throwable) {
         Log.e(TAG, "start failed", t)
@@ -103,9 +107,20 @@ class GameService() : IGameService.Stub() {
     }
 
     @Synchronized
+    override fun setLocal(local: Surface?): Boolean = local != null && pipeline?.setLocal(local) == true
+
+    override fun keepInFront(taskId: Int) {
+        val g = guard ?: return
+        thread(name = "task-guard", isDaemon = true) {
+            try { g.watch(taskId) { guard === g } } catch (t: Throwable) { Log.w(TAG, "guard: $t") }
+        }
+    }
+
+    @Synchronized
     override fun stop() = stopInternal()
 
     private fun stopInternal() {
+        guard = null
         injector = null
         try { display?.release() } catch (_: Throwable) { }
         display = null
@@ -336,6 +351,30 @@ class TilePipeline(private val width: Int, private val height: Int, private val 
             egl.makeCurrent(egl.pbuffer)
             texture.updateTexImage()
         } catch (t: Throwable) { Log.w(TAG, "updateTexImage: $t"); return }
+        paintTiles()
+    }
+
+    /** Points this device's own tile at a new surface (its window was covered and came back). */
+    fun setLocal(surface: Surface): Boolean {
+        val i = tiles.indexOfFirst { it is Tile.Local }
+        if (i < 0) return false
+        return handler.post {
+            try {
+                val old = outputs[i]
+                egl.makeCurrent(egl.pbuffer)
+                EGL14.eglDestroySurface(egl.display, old.surface)
+                val s = egl.window(surface)
+                egl.makeCurrent(s)
+                EGL14.eglSwapInterval(egl.display, 0)
+                val (w, h) = egl.size(s)
+                outputs[i] = Output(s, w, h, old.tex, null, old.color)
+                paintTiles() // a still picture wouldn't send a new frame by itself
+                Log.i(TAG, "local tile moved to a new surface")
+            } catch (t: Throwable) { Log.w(TAG, "setLocal: $t") }
+        }
+    }
+
+    private fun paintTiles() {
         texture.getTransformMatrix(matrix)
         val ts = texture.timestamp
         for (o in outputs) {

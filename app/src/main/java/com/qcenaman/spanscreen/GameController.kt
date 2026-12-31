@@ -20,6 +20,7 @@ object GameController {
 
     @Volatile private var service: IGameService? = null
     @Volatile private var pending: Params? = null
+    @Volatile private var launched: Params? = null
     private var onError: ((String) -> Unit)? = null
     private var connection: ServiceConnection? = null
 
@@ -35,10 +36,25 @@ object GameController {
         if (params.localRect == null) launch(ctx, null)
     }
 
-    fun onLocalSurface(ctx: Context, surface: Surface) = launch(ctx, surface)
+    /** First surface starts the game; later ones (SpanScreen was covered and came back) only move the picture. */
+    fun onLocalSurface(ctx: Context, surface: Surface) {
+        val s = service
+        if (s == null || pending == null || launched !== pending) return launch(ctx, surface)
+        thread(name = "game-surface") {
+            val moved = try { s.setLocal(surface) } catch (e: Exception) { Log.w("SpanScreen", "setLocal: $e"); false }
+            if (!moved) launch(ctx, surface)
+        }
+    }
+
+    /** Called when something covers SpanScreen during a game. */
+    fun keepInFront(taskId: Int) {
+        if (launched == null) return
+        try { service?.keepInFront(taskId) } catch (e: Exception) { Log.w("SpanScreen", "keepInFront: $e") }
+    }
 
     private fun launch(ctx: Context, surface: Surface?) {
         val p = pending ?: return
+        launched = p
         onMain {
             withService(ctx) { svc ->
                 thread(name = "game-start") {
@@ -104,6 +120,7 @@ object GameController {
 
     fun stop() {
         pending = null
+        launched = null
         val s = service ?: return
         thread { try { s.stop() } catch (_: Exception) { } }
     }
