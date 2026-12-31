@@ -74,6 +74,7 @@ class GameService() : IGameService.Stub() {
         vdWidth: Int, vdHeight: Int, dpi: Int, fps: Int, component: String?,
         local: Surface?, localRect: FloatArray?,
         hosts: Array<String>?, tileSizes: IntArray?, mimes: Array<String>?, rects: FloatArray?,
+        colors: FloatArray?,
     ): String = try {
         if (Build.VERSION.SDK_INT >= 28) HiddenApiBypass.addHiddenApiExemptions("")
         stopInternal()
@@ -82,7 +83,7 @@ class GameService() : IGameService.Stub() {
         hosts?.forEachIndexed { i, h ->
             tiles += TilePipeline.Tile.Remote(h, tileSizes!![2 * i], tileSizes[2 * i + 1], mimes!![i], Rect01.from(rects!!, 4 * i))
         }
-        val p = TilePipeline(vdWidth, vdHeight, fps, tiles)
+        val p = TilePipeline(vdWidth, vdHeight, fps, tiles, colors)
         pipeline = p
         p.start()
         val vd = VirtualDisplays.create(context, vdWidth, vdHeight, dpi, fps, p.inputSurface)
@@ -261,13 +262,14 @@ private class EglCore {
 }
 
 /** Receives the wall-sized picture and draws each screen's piece into its own output. */
-class TilePipeline(private val width: Int, private val height: Int, private val fps: Int, private val tiles: List<Tile>) {
+class TilePipeline(private val width: Int, private val height: Int, private val fps: Int, private val tiles: List<Tile>,
+    private val colors: FloatArray?) {
     sealed class Tile(val rect: Rect01) {
         class Local(val surface: Surface, rect: Rect01) : Tile(rect)
         class Remote(val host: String, val w: Int, val h: Int, val mime: String, rect: Rect01) : Tile(rect)
     }
 
-    private class Output(val surface: EGLSurface, val w: Int, val h: Int, val tex: FloatBuffer, val encoder: TileEncoder?) {
+    private class Output(val surface: EGLSurface, val w: Int, val h: Int, val tex: FloatBuffer, val encoder: TileEncoder?, val color: FloatArray) {
         @Volatile var dead = false
     }
 
@@ -297,18 +299,19 @@ class TilePipeline(private val width: Int, private val height: Int, private val 
 
     private fun setup() {
         egl = EglCore()
-        for (t in tiles) {
+        for ((i, t) in tiles.withIndex()) {
+            val color = glColor(i)
             when (t) {
                 is Tile.Local -> {
                     val s = egl.window(t.surface)
                     egl.makeCurrent(s)
                     EGL14.eglSwapInterval(egl.display, 0)
                     val (w, h) = egl.size(s)
-                    outputs += Output(s, w, h, texCoords(t.rect), null)
+                    outputs += Output(s, w, h, texCoords(t.rect), null, color)
                 }
                 is Tile.Remote -> {
                     val enc = TileEncoder(t.host, VIDEO_PORT, t.w, t.h, t.mime, fps)
-                    outputs += Output(egl.window(enc.inputSurface), enc.width, enc.height, texCoords(t.rect), enc)
+                    outputs += Output(egl.window(enc.inputSurface), enc.width, enc.height, texCoords(t.rect), enc, color)
                 }
             }
         }
@@ -348,6 +351,7 @@ class TilePipeline(private val width: Int, private val height: Int, private val 
                 GLES20.glEnableVertexAttribArray(aTex)
                 GLES20.glVertexAttribPointer(aTex, 2, GLES20.GL_FLOAT, false, 0, o.tex)
                 GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uTex"), 1, false, matrix, 0)
+                GLES20.glUniformMatrix3fv(GLES20.glGetUniformLocation(program, "uColor"), 1, false, o.color, 0)
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
                 GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texId)
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
@@ -377,6 +381,12 @@ class TilePipeline(private val width: Int, private val height: Int, private val 
         thread.quitSafely()
     }
 
+    /** Tile [i]'s colour matrix, turned from rows into the columns OpenGL expects. */
+    private fun glColor(i: Int): FloatArray {
+        val m = colors?.takeIf { it.size >= 9 * (i + 1) }?.copyOfRange(9 * i, 9 * (i + 1)) ?: Look.OFF.matrix()
+        return FloatArray(9) { m[(it % 3) * 3 + it / 3] }
+    }
+
     private fun texCoords(r: Rect01): FloatBuffer {
         // Corners in strip order: bottom-left, bottom-right, top-left, top-right. Image t runs bottom-up.
         return floatBuffer(floatArrayOf(r.left, 1f - r.bottom, r.right, 1f - r.bottom, r.left, 1f - r.top, r.right, 1f - r.top))
@@ -395,7 +405,8 @@ class TilePipeline(private val width: Int, private val height: Int, private val 
             precision mediump float;
             varying vec2 vTex;
             uniform samplerExternalOES sTex;
-            void main() { gl_FragColor = texture2D(sTex, vTex); }
+            uniform mat3 uColor;
+            void main() { gl_FragColor = vec4(clamp(uColor * texture2D(sTex, vTex).rgb, 0.0, 1.0), 1.0); }
         """.trimIndent()
         val p = GLES20.glCreateProgram()
         GLES20.glAttachShader(p, shader(GLES20.GL_VERTEX_SHADER, vs))

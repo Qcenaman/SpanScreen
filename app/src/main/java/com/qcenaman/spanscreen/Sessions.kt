@@ -97,11 +97,19 @@ object Show {
         data class Image(val path: String, val rect: Rect01) : Content()
         data class Video(val path: String, val rect: Rect01, val startHostTime: Long) : Content()
         data class Game(val rect: Rect01) : Content()
+        object Test : Content()
     }
 
     @Volatile var content: Content = Content.None
     @Volatile var isHost = false
+    @Volatile var look: Look = Look.OFF
+        private set
     val listeners = CopyOnWriteArrayList<() -> Unit>()
+
+    fun applyLook(l: Look) {
+        look = l
+        onMain { listeners.forEach { it() } }
+    }
 
     /** hostTime ≈ elapsedRealtime + offset */
     fun clockOffset(): Long = if (isHost) 0L else PeerSession.clock.offset
@@ -159,6 +167,8 @@ object HostSession {
     class Member(val id: Int, @Volatile var spec: DeviceSpec, val hevc: Boolean, val conn: PeerConn?) {
         @Volatile var included = true
         val isSelf get() = conn == null
+        /** False for devices on versions older than 0.2.0, which don't know the matching messages. */
+        @Volatile var canMatch = conn == null
     }
 
     val members = CopyOnWriteArrayList<Member>()
@@ -175,6 +185,39 @@ object HostSession {
 
     val running get() = server != null
 
+    private val prefs get() = app.getSharedPreferences("match", Context.MODE_PRIVATE)
+
+    var matchOn: Boolean
+        get() = prefs.getBoolean("on", false)
+        set(v) { prefs.edit().putBoolean("on", v).apply(); members.forEach { pushLook(it) } }
+
+    /** Per panel, so a foldable's two screens are remembered separately. */
+    private fun lookKey(s: DeviceSpec) = "look:${s.name}:${minOf(s.widthPx, s.heightPx)}x${maxOf(s.widthPx, s.heightPx)}"
+
+    fun lookOf(m: Member): Look = Look.decode(prefs.getString(lookKey(m.spec), null))
+
+    fun setLook(m: Member, look: Look) {
+        prefs.edit().putString(lookKey(m.spec), look.encode()).apply()
+        pushLook(m)
+    }
+
+    private fun activeLook(m: Member) = if (matchOn) lookOf(m) else Look.OFF
+
+    private fun pushLook(m: Member) {
+        if (m.isSelf) Show.applyLook(activeLook(m))
+        else if (m.canMatch) m.conn!!.send(Msg.SetLook(activeLook(m)))
+    }
+
+    /** Shows the test colours on every ticked device; the host shows them itself, with the sliders. */
+    fun startMatching() {
+        stopGameOnly()
+        Show.set(app, Show.Content.None)
+        matchOn = true
+        selected().filter { it.canMatch }.forEach { it.conn?.send(Msg.Test) }
+    }
+
+    fun stopMatching() = members.forEach { it.conn?.send(Msg.Stop) }
+
     /** The port other devices connect to, or null when not hosting. */
     val port: Int? get() = server?.localPort?.takeIf { it > 0 }
 
@@ -183,7 +226,7 @@ object HostSession {
         Show.isHost = true
         if (server != null) { updateSelf(self); return }
         members.clear()
-        members.add(Member(0, self, hevc, null))
+        members.add(Member(0, self, hevc, null).also { pushLook(it) })
         val ss = ServerSocket()
         ss.reuseAddress = true
         ss.bind(InetSocketAddress(CONTROL_PORT))
@@ -207,10 +250,11 @@ object HostSession {
         members.forEach { it.conn?.close() }
         members.clear()
         Show.isHost = false
+        Show.applyLook(Look.OFF)
     }
 
     fun updateSelf(spec: DeviceSpec) {
-        members.firstOrNull { it.isSelf }?.spec = spec
+        members.firstOrNull { it.isSelf }?.let { it.spec = spec; pushLook(it) }
         changed()
     }
 
@@ -239,11 +283,13 @@ object HostSession {
                         val mm = member
                         if (mm == null) {
                             member = Member(nextId++, m.spec, m.hevc, conn).also { members.add(it) }
-                        } else mm.spec = m.spec
+                        } else { mm.spec = m.spec; pushLook(mm) }
                         changed()
                     }
                     is Msg.Ping -> conn.send(Msg.Pong(m.t0, SystemClock.elapsedRealtime()))
-                    is Msg.Ready -> conn.readyLatch?.countDown()
+                    is Msg.Ready ->
+                        if (m.what == READY_MATCH) member?.let { it.canMatch = true; pushLook(it); changed() }
+                        else conn.readyLatch?.countDown()
                     is Msg.Touch -> member?.let { touch(it, m.kind, m.pointer, m.x, m.y) }
                     else -> {}
                 }
@@ -358,7 +404,9 @@ object HostSession {
             }
         }
         say("Starting game: ${vw}x$vh at ${fps}Hz on ${sel.size} device(s)…")
-        GameController.prepare(app, GameController.Params(vw, vh, dpi, fps, component, localRect, tiles)) { say(it) }
+        // Same order as the tiles: this device first (when used), then the others.
+        val colors = (sel.filter { it.isSelf } + sel.filter { !it.isSelf }).flatMap { activeLook(it).matrix().asList() }.toFloatArray()
+        GameController.prepare(app, GameController.Params(vw, vh, dpi, fps, component, localRect, tiles, colors)) { say(it) }
         if (localRect != null) Show.set(app, Show.Content.Game(localRect!!))
     }
 
@@ -417,6 +465,7 @@ object PeerSession {
             conn = c
             hostName = host
             c.send(Msg.Hello(spec, hevc))
+            c.send(Msg.Ready(READY_MATCH))
             say("Connected to $host. Waiting for the host to start something.")
             thread(isDaemon = true, name = "peer-ping") {
                 var n = 0
@@ -447,6 +496,8 @@ object PeerSession {
                         is Msg.VideoPlay -> pendingVideo?.let { Show.set(app, Show.Content.Video(it, m.rect, m.startHostTime)) }
                         is Msg.Game -> Show.set(app, Show.Content.Game(m.rect))
                         Msg.Stop -> Show.set(app, Show.Content.None)
+                        is Msg.SetLook -> Show.applyLook(m.look)
+                        Msg.Test -> Show.set(app, Show.Content.Test)
                         else -> {}
                     }
                 }
@@ -456,6 +507,7 @@ object PeerSession {
                 if (conn === c) conn = null
                 c.close()
                 Show.set(app, Show.Content.None)
+                Show.applyLook(Look.OFF)
                 say("Disconnected from $host")
             }
         }

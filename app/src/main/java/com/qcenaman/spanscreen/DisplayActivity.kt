@@ -49,7 +49,7 @@ class DisplayActivity : Activity() {
     private lateinit var root: FrameLayout
     private var current: Show.Content? = null
     private val handler = Handler(Looper.getMainLooper())
-    private val onChange: () -> Unit = { render() }
+    private val onChange: () -> Unit = { render(); applyLook() }
     private var player: MediaPlayer? = null
     private var receiver: GameReceiver? = null
     private var maxRefresh = 60f
@@ -68,12 +68,12 @@ class DisplayActivity : Activity() {
         setContentView(root)
         hideBars()
         Show.listeners.add(onChange)
-        render()
+        onChange()
     }
 
     override fun onNewIntent(intent: android.content.Intent?) {
         super.onNewIntent(intent)
-        render()
+        onChange()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -128,6 +128,18 @@ class DisplayActivity : Activity() {
             is Show.Content.Image -> showImage(c)
             is Show.Content.Video -> showVideo(c)
             is Show.Content.Game -> showGame(c)
+            Show.Content.Test -> root.addView(TestPatternView(this), FrameLayout.LayoutParams(-1, -1))
+        }
+    }
+
+    /** Brightness for everything; colours for all but games, which the host corrects before sending. */
+    private fun applyLook() {
+        val look = Show.look
+        applyBrightness(look)
+        when (val v = root.getChildAt(0)) {
+            is ImageView -> v.colorFilter = look.colorFilter()
+            is TextureView -> v.setLayerPaint(Paint().apply { colorFilter = look.colorFilter() })
+            is TestPatternView -> v.show(look)
         }
     }
 

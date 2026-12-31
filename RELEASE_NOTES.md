@@ -1,9 +1,7 @@
-## SpanScreen 0.1.2
+## SpanScreen 0.2.0
 
-**New:** The host screen now shows this device's IP address on the network and the port it's listening on. It updates by itself if you change networks.
+**New: Match screens.** Makes the devices look alike, so one isn't brighter or more colourful than the next. On the host, tap Match screens: every device shows the same test colours, and you adjust brightness, colour strength and warmth for each one. Your settings are remembered per device and apply to pictures, videos and games.
 
-**Also:** On the Join screen you can type the address with or without the port, for example 192.168.1.20:47810.
+While matching is on, SpanScreen sets a fixed brightness and ignores auto-brightness, only while it's showing something. The test colours close by themselves after 3 minutes without a touch.
 
-**Fixed:** The app no longer uses a screen function that doesn't exist on Android 10, which would have crashed it there.
-
-Installs over 0.1.1. If you still have 0.1.0, uninstall it once first.
+Every device needs 0.2.0 to be matched. Installs over 0.1.1 and 0.1.2.

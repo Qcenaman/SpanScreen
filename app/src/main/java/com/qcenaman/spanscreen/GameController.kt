@@ -13,9 +13,9 @@ import kotlin.concurrent.thread
 /** Host app side of game mode: talks to [GameService], which runs with shell rights through Shizuku. */
 object GameController {
     data class PeerTile(val host: String, val w: Int, val h: Int, val mime: String, val rect: Rect01)
-    data class Params(
+    class Params(
         val vdW: Int, val vdH: Int, val dpi: Int, val fps: Int, val component: String,
-        val localRect: Rect01?, val peers: List<PeerTile>,
+        val localRect: Rect01?, val peers: List<PeerTile>, val colors: FloatArray,
     )
 
     @Volatile private var service: IGameService? = null
@@ -53,7 +53,7 @@ object GameController {
                             p.vdW, p.vdH, p.dpi, p.fps, p.component,
                             surface, p.localRect?.toArray(),
                             p.peers.map { it.host }.toTypedArray(), sizes,
-                            p.peers.map { it.mime }.toTypedArray(), rects,
+                            p.peers.map { it.mime }.toTypedArray(), rects, p.colors,
                         ) ?: ""
                     } catch (e: Exception) { e.toString() }
                     if (err.isNotEmpty()) onError?.invoke("Game failed: $err")

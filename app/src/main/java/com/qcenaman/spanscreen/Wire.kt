@@ -7,6 +7,9 @@ import java.io.IOException
 const val CONTROL_PORT = 47810
 const val VIDEO_PORT = 47811
 
+/** Sent as [Msg.Ready] after joining: this device understands Look and Test. Older hosts ignore it. */
+const val READY_MATCH = 2
+
 /** Control messages between the host and the devices that joined it. */
 sealed class Msg {
     data class Hello(val spec: DeviceSpec, val hevc: Boolean) : Msg()
@@ -20,6 +23,8 @@ sealed class Msg {
     data class Game(val rect: Rect01, val port: Int) : Msg()
     data class Touch(val kind: Int, val pointer: Int, val x: Float, val y: Float) : Msg()
     object Stop : Msg()
+    data class SetLook(val look: Look) : Msg()
+    object Test : Msg()
 
     fun write(out: DataOutputStream) {
         when (this) {
@@ -36,6 +41,8 @@ sealed class Msg {
             is Game -> { out.writeByte(8); writeRect(out, rect); out.writeInt(port) }
             is Touch -> { out.writeByte(9); out.writeByte(kind); out.writeInt(pointer); out.writeFloat(x); out.writeFloat(y) }
             Stop -> out.writeByte(10)
+            is SetLook -> { out.writeByte(11); out.writeFloat(look.brightness); out.writeFloat(look.saturation); out.writeFloat(look.warmth) }
+            Test -> out.writeByte(12)
         }
     }
 
@@ -61,6 +68,8 @@ sealed class Msg {
             8 -> Game(readRect(inp), inp.readInt())
             9 -> Touch(inp.readUnsignedByte(), inp.readInt(), inp.readFloat(), inp.readFloat())
             10 -> Stop
+            11 -> SetLook(Look(inp.readFloat(), inp.readFloat(), inp.readFloat()))
+            12 -> Test
             else -> throw IOException("Unknown message $type")
         }
 

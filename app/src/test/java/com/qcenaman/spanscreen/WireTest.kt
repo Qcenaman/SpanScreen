@@ -25,6 +25,8 @@ class WireTest {
         assertEquals(Msg.Game(Rect01.FULL, VIDEO_PORT), roundTrip(Msg.Game(Rect01.FULL, VIDEO_PORT)))
         assertEquals(Msg.Touch(2, 3, 0.25f, 0.75f), roundTrip(Msg.Touch(2, 3, 0.25f, 0.75f)))
         assertEquals(Msg.Stop, roundTrip(Msg.Stop))
+        assertEquals(Msg.SetLook(Look.START), roundTrip(Msg.SetLook(Look.START)))
+        assertEquals(Msg.Test, roundTrip(Msg.Test))
         val img = roundTrip(Msg.Image(byteArrayOf(1, 2, 3), Rect01.FULL)) as Msg.Image
         assertArrayEquals(byteArrayOf(1, 2, 3), img.bytes)
     }

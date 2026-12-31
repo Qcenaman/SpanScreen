@@ -12,6 +12,7 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -73,6 +74,7 @@ class HostActivity : Activity() {
     }
     private lateinit var arrangeBtn: Button
     private lateinit var fitBtn: Button
+    private lateinit var matchBtn: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -112,6 +114,9 @@ class HostActivity : Activity() {
                 override fun onStopTrackingTouch(s: SeekBar?) {}
             })
         })
+
+        matchBtn = button("") { startActivity(Intent(this, MatchActivity::class.java)) }
+        col.addView(matchBtn)
 
         col.addView(button("Show a picture") { pick("image/*", REQ_IMAGE) })
         col.addView(button("Play a video") { pick("video/*", REQ_VIDEO) })
@@ -173,6 +178,7 @@ class HostActivity : Activity() {
     private fun refreshSummary() {
         arrangeBtn.text = if (HostSession.arrangement == Arrangement.ROW) "Layout: side by side (tap to stack)" else "Layout: stacked top to bottom (tap for side by side)"
         fitBtn.text = if (HostSession.fit == FitMode.FILL) "Pictures/videos: fill all screens (tap to fit whole)" else "Pictures/videos: fit whole (tap to fill)"
+        matchBtn.text = if (HostSession.matchOn) "Match screens: on (tap to adjust)" else "Match screens: off (tap to set up)"
         val sel = HostSession.selected()
         val size = if (sel.isNotEmpty()) {
             val c = WallLayout.place(sel.map { it.spec }, HostSession.arrangement, HostSession.gapMm).second
@@ -221,6 +227,125 @@ class HostActivity : Activity() {
         private const val REQ_IMAGE = 1
         private const val REQ_VIDEO = 2
     }
+}
+
+/** Same test colours on every device, with sliders to make each one look like the others. */
+class MatchActivity : Activity() {
+    private lateinit var pattern: TestPatternView
+    private lateinit var deviceBtn: Button
+    private lateinit var note: TextView
+    private lateinit var bright: SeekBar
+    private lateinit var colour: SeekBar
+    private lateinit var warm: SeekBar
+    private var member: HostSession.Member? = null
+    private var loading = false
+    private val idle = Runnable { finish() } // a still picture shouldn't stay on OLED screens
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (!HostSession.running) { finish(); return }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        HostSession.startMatching()
+        pattern = TestPatternView(this)
+        val col = column()
+        deviceBtn = button("") { step() }
+        col.addView(deviceBtn)
+        note = label("", 14f)
+        col.addView(note)
+        bright = slider(col, "Brightness", 95)
+        colour = slider(col, "Colour strength", 100)
+        warm = slider(col, "Cooler - warmer", 100)
+        col.addView(button("Reset this device") { save(Look.START); load() })
+        col.addView(button("Turn matching off") { HostSession.matchOn = false; finish() })
+        col.addView(button("Done") { finish() })
+        setContentView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(pattern, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 2f))
+            addView(scroll(col), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 3f))
+        })
+        member = HostSession.selected().firstOrNull()
+        load()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        HostSession.listener = { if (member !in HostSession.members) member = HostSession.selected().firstOrNull(); load() }
+        onUserInteraction()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        HostSession.listener = null
+    }
+
+    override fun onStop() {
+        super.onStop()
+        window.decorView.removeCallbacks(idle)
+        HostSession.stopMatching()
+        finish()
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        window.decorView.removeCallbacks(idle)
+        window.decorView.postDelayed(idle, IDLE_MS)
+    }
+
+    private fun slider(col: LinearLayout, name: String, steps: Int): SeekBar {
+        col.addView(label(name))
+        return SeekBar(this).apply {
+            max = steps
+            contentDescription = name
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) { if (!loading) saveSliders() }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+            col.addView(this)
+        }
+    }
+
+    private fun step() {
+        val sel = HostSession.selected()
+        if (sel.isEmpty()) return
+        member = sel[(sel.indexOf(member) + 1) % sel.size]
+        load()
+    }
+
+    private fun load() {
+        val m = member
+        deviceBtn.text = if (m == null) "No device ticked" else "Adjusting: ${m.spec.name}${if (m.isSelf) " (this device)" else ""} - tap for next"
+        note.text = when {
+            m == null -> "Go back and tick at least one device."
+            !m.canMatch -> "This device has an older SpanScreen. Update it to 0.2.0 or newer to match it."
+            else -> "Start with the screen that looks dimmest, then lower the others until the patches look the same. " +
+                "It works best with the phones' own screen mode on Natural and night or eye-comfort modes off."
+        }
+        val usable = m != null && m.canMatch
+        listOf(bright, colour, warm).forEach { it.isEnabled = usable }
+        val look = if (m != null) HostSession.lookOf(m) else Look.START
+        loading = true
+        bright.progress = Math.round(look.brightness * 100) - 5
+        colour.progress = Math.round((look.saturation - 0.5f) * 100)
+        warm.progress = Math.round((look.warmth + 1f) * 50)
+        loading = false
+        showOwn()
+    }
+
+    private fun saveSliders() =
+        save(Look((bright.progress + 5) / 100f, 0.5f + colour.progress / 100f, warm.progress / 50f - 1f))
+
+    private fun save(look: Look) {
+        member?.takeIf { it.canMatch }?.let { HostSession.setLook(it, look) }
+        showOwn()
+    }
+
+    private fun showOwn() {
+        pattern.show(Show.look)
+        applyBrightness(Show.look)
+    }
+
+    private companion object { const val IDLE_MS = 3 * 60 * 1000L }
 }
 
 class JoinActivity : Activity() {
