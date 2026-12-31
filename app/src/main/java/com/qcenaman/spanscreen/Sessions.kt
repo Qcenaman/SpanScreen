@@ -121,13 +121,18 @@ object Show {
     }
 }
 
+/** Activity.getDisplay() only exists from Android 11; older versions ask the window manager. */
+@Suppress("DEPRECATION")
+fun Activity.screen(): android.view.Display =
+    (if (Build.VERSION.SDK_INT >= 30) display else null) ?: windowManager.defaultDisplay
+
 object LocalDevice {
     fun name(ctx: Context): String =
         Settings.Global.getString(ctx.contentResolver, "device_name")?.takeIf { it.isNotBlank() } ?: Build.MODEL
 
     @Suppress("DEPRECATION")
     fun spec(activity: Activity): DeviceSpec {
-        val display = activity.display ?: activity.windowManager.defaultDisplay
+        val display = activity.screen()
         val dm = DisplayMetrics()
         display.getRealMetrics(dm)
         var dpi = (dm.xdpi + dm.ydpi) / 2f
@@ -169,6 +174,9 @@ object HostSession {
     @Volatile private var activeRects: Map<Int, Rect01> = emptyMap()
 
     val running get() = server != null
+
+    /** The port other devices connect to, or null when not hosting. */
+    val port: Int? get() = server?.localPort?.takeIf { it > 0 }
 
     fun start(ctx: Context, self: DeviceSpec, hevc: Boolean) {
         app = ctx.applicationContext
@@ -390,15 +398,16 @@ object PeerSession {
 
     private fun say(s: String) { onMain { status?.invoke(s) } }
 
-    fun connect(ctx: Context, host: String, spec: DeviceSpec, hevc: Boolean) {
+    fun connect(ctx: Context, host: String, port: Int, spec: DeviceSpec, hevc: Boolean) {
         val app = ctx.applicationContext
         Show.isHost = false
         disconnect()
         thread(name = "peer", isDaemon = true) {
             val c: PeerConn
             try {
+                val target = InetSocketAddress(host, port)
                 val s = Socket()
-                s.connect(InetSocketAddress(host, CONTROL_PORT), 5000)
+                s.connect(target, 5000)
                 s.tcpNoDelay = true
                 c = PeerConn(s)
             } catch (e: Exception) {

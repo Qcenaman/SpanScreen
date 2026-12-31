@@ -144,6 +144,7 @@ object VirtualDisplays {
     private const val ALWAYS_UNLOCKED = 4096
     private const val TOUCH_FEEDBACK_DISABLED = 8192
 
+    @SuppressLint("WrongConstant") // the extra flags are real but hidden from the public SDK
     fun create(base: Context?, w: Int, h: Int, dpi: Int, fps: Int, surface: Surface): VirtualDisplay {
         val ctx = ShellContext(base ?: systemContext())
         val dm = DisplayManager::class.java.getDeclaredConstructor(Context::class.java)

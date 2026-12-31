@@ -93,7 +93,7 @@ class DisplayActivity : Activity() {
     }
 
     private fun pickFastestMode() {
-        val d = display ?: return
+        val d = screen()
         val cur = d.mode
         val best = d.supportedModes
             .filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
@@ -144,7 +144,7 @@ class DisplayActivity : Activity() {
     @Suppress("DEPRECATION")
     private fun screenSize(): Pair<Int, Int> {
         val dm = DisplayMetrics()
-        (display ?: windowManager.defaultDisplay).getRealMetrics(dm)
+        screen().getRealMetrics(dm)
         return dm.widthPixels to dm.heightPixels
     }
 

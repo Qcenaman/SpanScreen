@@ -64,6 +64,13 @@ class HostActivity : Activity() {
     private lateinit var list: LinearLayout
     private lateinit var status: TextView
     private lateinit var gapLabel: TextView
+    private lateinit var address: TextView
+    private val addressTick = object : Runnable {
+        override fun run() {
+            address.text = NetAddress.describe(NetAddress.local(), HostSession.port)
+            address.postDelayed(this, 3000)
+        }
+    }
     private lateinit var arrangeBtn: Button
     private lateinit var fitBtn: Button
 
@@ -77,6 +84,8 @@ class HostActivity : Activity() {
         }
         val col = column()
         col.addView(title("Host"))
+        address = label("", 20f).apply { setTypeface(typeface, Typeface.BOLD); setTextIsSelectable(true) }
+        col.addView(address)
         col.addView(label("Open SpanScreen on the other devices and choose Join. They'll appear below.\n" +
             "Tick the ones to use. The list order is their order on the table: left to right, or top to bottom."))
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -118,11 +127,14 @@ class HostActivity : Activity() {
         super.onResume()
         HostSession.listener = { refresh() }
         HostSession.status = { status.text = it }
+        address.removeCallbacks(addressTick)
+        addressTick.run()
         refresh()
     }
 
     override fun onPause() {
         super.onPause()
+        address.removeCallbacks(addressTick)
         HostSession.listener = null
         HostSession.status = null
     }
@@ -268,9 +280,10 @@ class JoinActivity : Activity() {
         found.forEach { (host, name) -> hosts.addView(button("$name  ($host)") { join(host) }) }
     }
 
-    private fun join(host: String) {
+    private fun join(typed: String) {
+        val (host, port) = NetAddress.parse(typed)
         status.text = "Connecting to $host…"
         val s = LocalDevice.spec(this)
-        PeerSession.connect(this, host, s, LocalDevice.hevcDecodes(s.widthPx, s.heightPx))
+        PeerSession.connect(this, host, port, s, LocalDevice.hevcDecodes(s.widthPx, s.heightPx))
     }
 }

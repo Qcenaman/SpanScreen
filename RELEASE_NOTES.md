@@ -1,7 +1,9 @@
-## SpanScreen 0.1.1
+## SpanScreen 0.1.2
 
-**Fixed:** Games now show on every device, not just the host. The host was sending each device's game stream to the wrong network port, so the other phones never received it.
+**New:** The host screen now shows this device's IP address on the network and the port it's listening on. It updates by itself if you change networks.
 
-**Also:** Builds now use one fixed signing key, so desktop and GitHub builds install over each other without uninstalling first. Added logging around game streaming to make problems easier to track down.
+**Also:** On the Join screen you can type the address with or without the port, for example 192.168.1.20:47810.
 
-If you have 0.1.0 installed, uninstall it once before installing this version.
+**Fixed:** The app no longer uses a screen function that doesn't exist on Android 10, which would have crashed it there.
+
+Installs over 0.1.1. If you still have 0.1.0, uninstall it once first.
